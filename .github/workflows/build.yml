@@ -1,10 +1,5 @@
 name: Build APK
 
-# Builds an installable APK every time you push, and whenever you click
-# "Run workflow" in the Actions tab. The finished APK appears as a
-# downloadable artifact on the run's summary page, and is also attached
-# to a GitHub Release so you can grab it straight from your phone.
-
 on:
   push:
     branches: [ main, master ]
@@ -28,16 +23,13 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
       - name: Generate Gradle wrapper (if missing)
-        # Lets you upload the project WITHOUT the binary gradle-wrapper.jar
-        # (which phone/web uploads often corrupt). The runner creates it here.
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            echo "No wrapper jar found — generating one with Gradle 8.9"
+            echo "No wrapper jar found - generating one with Gradle 8.9"
             gradle wrapper --gradle-version 8.9 --distribution-type bin
           fi
           chmod +x ./gradlew
