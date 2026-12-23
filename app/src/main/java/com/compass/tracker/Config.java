@@ -13,7 +13,7 @@ package com.compass.tracker;
  * ───────────────────────────────────────────────────────────────────
  */
 public final class Config {
-    public static final String SERVER_URL = "https://REPLACE-WITH-YOUR-RENDER-URL.onrender.com";
+    public static final String SERVER_URL = "https://portfolio-compass-server.onrender.com";
 
     private Config() {}
 }
