@@ -1,0 +1,17 @@
+# One-click deploy config for Render (https://render.com)
+# In Render: New → Blueprint → point at your GitHub repo → it reads this file.
+services:
+  - type: web
+    name: portfolio-compass-server
+    runtime: python
+    plan: free
+    rootDir: server
+    buildCommand: pip install -r requirements.txt
+    # gunicorn is the production server; compass_server:app is the Flask app object.
+    # 1 worker keeps it within the free tier's memory; 120s timeout because the
+    # annual-report PDF read can be slow.
+    startCommand: gunicorn compass_server:app --bind 0.0.0.0:$PORT --workers 1 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"

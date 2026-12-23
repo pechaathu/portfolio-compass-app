@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- compass needle on a subtle ring, centered in the adaptive safe zone -->
+    <path
+        android:fillColor="#1f7a54"
+        android:pathData="M54,30 L61,54 L54,51 L47,54 Z" />
+    <path
+        android:fillColor="#b23a3a"
+        android:pathData="M54,78 L47,54 L54,57 L61,54 Z" />
+    <path
+        android:strokeColor="#2b6cb0"
+        android:strokeWidth="2.5"
+        android:fillColor="#00000000"
+        android:pathData="M54,33 m-23,0 a23,23 0 1,0 46,0 a23,23 0 1,0 -46,0" />
+    <path
+        android:fillColor="#2f2a24"
+        android:pathData="M54,52 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>

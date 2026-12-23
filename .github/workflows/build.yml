@@ -1,0 +1,71 @@
+name: Build APK
+
+# Builds an installable APK every time you push, and whenever you click
+# "Run workflow" in the Actions tab. The finished APK appears as a
+# downloadable artifact on the run's summary page, and is also attached
+# to a GitHub Release so you can grab it straight from your phone.
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate Gradle wrapper (if missing)
+        # Lets you upload the project WITHOUT the binary gradle-wrapper.jar
+        # (which phone/web uploads often corrupt). The runner creates it here.
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "No wrapper jar found — generating one with Gradle 8.9"
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+          fi
+          chmod +x ./gradlew
+
+      - name: Build APK
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          echo "Found APK: $APK"
+          if [ -z "$APK" ]; then echo "No APK produced"; exit 1; fi
+          cp "$APK" out/PortfolioCompass.apk
+          ls -la out/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PortfolioCompass-APK
+          path: out/PortfolioCompass.apk
+          if-no-files-found: error
+
+      - name: Publish to a Release (easy phone download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          files: out/PortfolioCompass.apk
+          fail_on_unmatched_files: true
+          make_latest: true

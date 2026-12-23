@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.compass.tracker'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.compass.tracker"
+        minSdk 24          // Android 7.0+, covers ~98% of phones in use
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+            // Sign the release build with the auto-generated debug key so the
+            // APK installs by sideloading with zero key management. This is the
+            // simplest path to an installable APK; it is NOT suitable for the
+            // Play Store, but it is perfect for installing on your own phone.
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+}
