@@ -48,6 +48,7 @@ def _yf():
     return yf
 
 import requests
+import re
 
 # Category → Yahoo Finance index ticker.
 # These are the broad NSE indices that correspond to fund categories.
@@ -232,10 +233,25 @@ def categories():
 
 
 # ---- Mutual fund NAV history via AMFI (free, official) ----
-_AMFI_CACHE = {"date": None, "map": None}
+_AMFI_CACHE = {"date": None, "map": None, "name_index": None}
+
+def _norm_fund_name(s):
+    """Normalise a fund name so Groww's spelling matches AMFI's.
+    Lowercase, drop punctuation, and collapse the many ways 'Direct Growth'
+    is written ('- Direct Plan - Growth Option' etc.) to bare tokens."""
+    s = (s or "").lower()
+    # unify plan/option wording before stripping punctuation
+    s = s.replace("growth option", "growth").replace("payout", "")
+    s = re.sub(r"[^a-z0-9]+", " ", s)       # punctuation -> space
+    # drop filler words that AMFI includes but Groww often omits (and vice-versa)
+    drop = {"fund", "plan", "option", "the", "scheme", "nav"}
+    toks = [t for t in s.split() if t and t not in drop]
+    return " ".join(toks)
 
 def _load_amfi():
-    """Download AMFI's full NAV file once per day; parse scheme_code -> (name, nav)."""
+    """Download AMFI's full NAV file once per day; parse scheme_code -> (name, nav),
+    and build a normalised-name index so funds can be matched by name when the
+    caller has no AMFI code (Groww's MF export omits the code)."""
     today = dt.date.today().isoformat()
     if _AMFI_CACHE["date"] == today and _AMFI_CACHE["map"]:
         return _AMFI_CACHE["map"]
@@ -243,6 +259,7 @@ def _load_amfi():
     r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
     r.raise_for_status()
     m = {}
+    name_index = {}
     for line in r.text.splitlines():
         parts = line.split(";")
         if len(parts) >= 5 and parts[0].strip().isdigit():
@@ -250,11 +267,45 @@ def _load_amfi():
             name = parts[3].strip()
             nav = parts[4].strip()
             try:
-                m[code] = {"name": name, "nav": float(nav)}
+                rec = {"name": name, "nav": float(nav)}
             except ValueError:
-                pass
-    _AMFI_CACHE.update(date=today, map=m)
+                continue
+            m[code] = rec
+            key = _norm_fund_name(name)
+            if key:
+                # keep the first; AMFI lists direct & regular — prefer 'direct'
+                if key not in name_index or "direct" in key:
+                    name_index[key] = {"code": code, **rec}
+    _AMFI_CACHE.update(date=today, map=m, name_index=name_index)
     return m
+
+def _mf_by_name(query):
+    """Resolve a fund NAV by (fuzzy) name. Returns {code,name,nav} or None."""
+    _load_amfi()
+    idx = _AMFI_CACHE.get("name_index") or {}
+    key = _norm_fund_name(query)
+    if not key:
+        return None
+    # 1) exact normalised match
+    if key in idx:
+        return idx[key]
+    # 2) token-subset match: every token of the query appears in a candidate
+    q_tokens = set(key.split())
+    best = None; best_score = 0
+    for cand_key, rec in idx.items():
+        c_tokens = set(cand_key.split())
+        if not q_tokens:
+            break
+        overlap = len(q_tokens & c_tokens)
+        # require the query to be essentially contained in the candidate
+        if overlap >= max(1, len(q_tokens) - 1):
+            # score favours the closest-length candidate that is 'direct'
+            score = overlap - abs(len(c_tokens) - len(q_tokens)) * 0.5
+            if "direct" in cand_key and "direct" in key:
+                score += 0.5
+            if score > best_score:
+                best_score = score; best = rec
+    return best
 
 
 @app.route("/mf/<scheme_code>")
@@ -268,6 +319,22 @@ def mf(scheme_code):
     if not rec:
         return jsonify({"error": "scheme not found", "code": scheme_code}), 404
     return jsonify({"code": scheme_code, **rec, "as_of": dt.date.today().isoformat()})
+
+
+@app.route("/mf_by_name")
+def mf_by_name():
+    """Current NAV for a fund matched by NAME (for Groww imports with no AMFI code).
+    Usage: /mf_by_name?name=Parag%20Parikh%20Flexi%20Cap%20Fund%20Direct%20Growth"""
+    name = request.args.get("name", "").strip()
+    if not name:
+        return jsonify({"error": "missing name"}), 400
+    try:
+        rec = _mf_by_name(name)
+    except Exception as e:
+        return jsonify({"error": "AMFI fetch failed: " + str(e)[:150]}), 502
+    if not rec:
+        return jsonify({"error": "fund not found", "query": name}), 404
+    return jsonify({**rec, "query": name, "as_of": dt.date.today().isoformat()})
 
 
 # ---- Live stock / ETF price via yfinance ----
@@ -1362,15 +1429,9 @@ def annual_report():
 
 
 if __name__ == "__main__":
-    import os
-    # Cloud hosts (Render, Railway, etc.) inject the port to listen on via $PORT
-    # and require binding to 0.0.0.0 so the platform can route traffic in.
-    # Locally, with no $PORT set, it falls back to the original 127.0.0.1:5057
-    # so your existing desktop workflow is completely unchanged.
-    port = int(os.environ.get("PORT", "5057"))
-    host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
     print("=" * 56)
     print("  Portfolio Compass data server")
-    print(f"  Serving on http://{host}:{port}")
+    print("  Open your dashboard — tab 2 will detect this automatically.")
+    print("  Serving on http://127.0.0.1:5057   (Ctrl+C to stop)")
     print("=" * 56)
-    app.run(host=host, port=port, debug=False)
+    app.run(host="127.0.0.1", port=5057, debug=False)

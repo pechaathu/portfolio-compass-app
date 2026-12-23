@@ -74,8 +74,6 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
     padding:5px 12px;border-radius:999px;border:1px solid var(--rule-strong);color:var(--ink-soft);background:var(--paper-2)}
   .serverpill .led{width:8px;height:8px;border-radius:50%;background:#c9c1ae}
   .serverpill.up .led{background:var(--gain)} .serverpill.down .led{background:var(--loss)}
-  .serverpill.waking .led{background:#d9a441;animation:wakepulse 1s ease-in-out infinite}
-  @keyframes wakepulse{0%,100%{opacity:.35}50%{opacity:1}}
 
   /* analysis tab */
   .an-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}
@@ -418,6 +416,8 @@ function computeHoldings(){
 let HOLD=[]; // computed holdings, refreshed on every render
 function refreshHold(){HOLD=computeHoldings();applyLivePrices();}
 function applyLivePrices(){HOLD.forEach(h=>{if(LIVE[h.PriceSymbol]&&n(h.Quantity))h._livePrice=LIVE[h.PriceSymbol];
+  // mutual funds resolved by name (no AMFI code) are cached under 'mf:'+Name
+  if(h.AssetClass==='MutualFund'&&LIVE['mf:'+h.Name]&&n(h.Quantity))h._livePrice=LIVE['mf:'+h.Name];
   if((h.AssetClass==='DigitalGold')&&LIVE._gold)h._livePrice=LIVE._gold;
   if((h.AssetClass==='DigitalSilver')&&LIVE._silver)h._livePrice=LIVE._silver;});}
 let LIVE={}; // symbol -> price cache, plus _gold/_silver
@@ -1031,15 +1031,28 @@ async function refreshPrices(silent){
     // --- Stocks & ETFs: per-symbol ---
     const eq=HOLD.filter(r=>(r.AssetClass==='Stock'||r.AssetClass==='ETF')&&r.PriceSymbol&&n(r.Quantity));
     for(const it of eq){tried++;
-      try{const r=await fetch(`${SERVER}/stock?symbol=${encodeURIComponent(it.PriceSymbol)}`,{signal:AbortSignal.timeout(12000)});
+      try{const r=await fetch(`${SERVER}/stock?symbol=${encodeURIComponent(it.PriceSymbol)}`,{signal:AbortSignal.timeout(20000)});
         if(r.ok){const j=await r.json();if(j.price){LIVE[it.PriceSymbol]=j.price;updated++;viaServer++;}}
       }catch(e){}
     }
-    // --- Mutual funds: by AMFI scheme code in PriceSymbol (optional) ---
-    const mfs=HOLD.filter(r=>r.AssetClass==='MutualFund'&&r.PriceSymbol&&n(r.Quantity));
+    // --- Mutual funds: by AMFI scheme code when present, else by fund NAME.
+    //     Groww's MF order history has no scheme code, so name-matching is the
+    //     normal path. The resolved NAV is cached under a stable per-fund key
+    //     (the code if we have one, otherwise 'mf:'+Name) and applied below.
+    const mfs=HOLD.filter(r=>r.AssetClass==='MutualFund'&&n(r.Quantity));
     for(const it of mfs){tried++;
-      try{const r=await fetch(`${SERVER}/mf/${encodeURIComponent(it.PriceSymbol)}`,{signal:AbortSignal.timeout(12000)});
-        if(r.ok){const j=await r.json();if(j.nav){LIVE[it.PriceSymbol]=j.nav;updated++;viaServer++;}}
+      const hasCode=it.PriceSymbol && /^\d+$/.test(String(it.PriceSymbol).trim());
+      try{
+        let nav=null;
+        if(hasCode){
+          const r=await fetch(`${SERVER}/mf/${encodeURIComponent(it.PriceSymbol)}`,{signal:AbortSignal.timeout(15000)});
+          if(r.ok){const j=await r.json(); if(j.nav)nav=j.nav;}
+        }
+        if(nav==null && it.Name){
+          const r=await fetch(`${SERVER}/mf_by_name?name=${encodeURIComponent(it.Name)}`,{signal:AbortSignal.timeout(15000)});
+          if(r.ok){const j=await r.json(); if(j.nav)nav=j.nav;}
+        }
+        if(nav!=null){ LIVE['mf:'+it.Name]=nav; if(it.PriceSymbol)LIVE[it.PriceSymbol]=nav; updated++; viaServer++; }
       }catch(e){}
     }
     // --- Crypto via server ---
@@ -1094,41 +1107,14 @@ document.getElementById('btnSeed').onclick=async()=>{
    Needs the local data server (compass_server.py) for live data.
    Degrades gracefully when the server is offline.
    ============================================================ */
-// SERVER resolution order:
-//  1) window.COMPASS_SERVER — injected by the Android app (your cloud URL), or
-//     set by hand in the browser console for testing.
-//  2) a ?server=https://... query param (handy for quick testing).
-//  3) localStorage 'compass_server' — persists a URL you set once.
-//  4) default localhost:5057 for the original desktop + local-server workflow.
-const SERVER=(function(){
-  try{
-    if(typeof window!=='undefined'&&window.COMPASS_SERVER)return window.COMPASS_SERVER.replace(/\/+$/,'');
-    const qs=new URLSearchParams(location.search).get('server');
-    if(qs){try{localStorage.setItem('compass_server',qs);}catch(e){}return qs.replace(/\/+$/,'');}
-    const ls=localStorage.getItem('compass_server');
-    if(ls)return ls.replace(/\/+$/,'');
-  }catch(e){}
-  return 'http://127.0.0.1:5057';
-})();
+const SERVER='http://127.0.0.1:5057';
 let SERVER_UP=false, AN_CLASS=null, BENCH_CACHE={}, CAT_CACHE=null;
 let TARGETS=JSON.parse(localStorage.getItem('compass_targets')||'null')||Object.fromEntries(CLASS_ORDER.map(c=>[c,10]));
 
 async function pingServer(){
+  try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(2500)});
+    SERVER_UP=r.ok;}catch(e){SERVER_UP=false;}
   const pill=document.getElementById('serverPill'),txt=document.getElementById('serverText');
-  // Free cloud hosts (Render) sleep when idle and take ~50s to wake on the first
-  // request. So: try a quick ping; if it fails, show "waking server…" and retry
-  // with a long timeout before declaring it offline. On desktop/localhost the
-  // first try succeeds instantly, so this costs nothing there.
-  const tryPing=async(ms)=>{
-    try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(ms)});return r.ok;}
-    catch(e){return false;}
-  };
-  SERVER_UP=await tryPing(3000);
-  if(!SERVER_UP){
-    if(pill){pill.className='serverpill waking';txt.textContent='waking data server… (up to 60s)';}
-    // a couple of patient attempts to cover the cold start
-    for(let i=0;i<2 && !SERVER_UP;i++){ SERVER_UP=await tryPing(45000); }
-  }
   if(pill){pill.className='serverpill '+(SERVER_UP?'up':'down');txt.textContent=SERVER_UP?'data server connected':'server offline';}
   return SERVER_UP;
 }
