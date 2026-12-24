@@ -74,6 +74,8 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
     padding:5px 12px;border-radius:999px;border:1px solid var(--rule-strong);color:var(--ink-soft);background:var(--paper-2)}
   .serverpill .led{width:8px;height:8px;border-radius:50%;background:#c9c1ae}
   .serverpill.up .led{background:var(--gain)} .serverpill.down .led{background:var(--loss)}
+  .serverpill.waking .led{background:#d9a441;animation:wakepulse 1s ease-in-out infinite}
+  @keyframes wakepulse{0%,100%{opacity:.35}50%{opacity:1}}
 
   /* analysis tab */
   .an-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}
@@ -1111,11 +1113,24 @@ const SERVER='http://127.0.0.1:5057';
 let SERVER_UP=false, AN_CLASS=null, BENCH_CACHE={}, CAT_CACHE=null;
 let TARGETS=JSON.parse(localStorage.getItem('compass_targets')||'null')||Object.fromEntries(CLASS_ORDER.map(c=>[c,10]));
 
-async function pingServer(){
-  try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(2500)});
-    SERVER_UP=r.ok;}catch(e){SERVER_UP=false;}
+async function pingServer(opts){
+  // Free cloud hosts (Render) sleep after ~15 min idle and take up to ~60s to
+  // wake on the first request. A short 2.5s ping was declaring "offline" during
+  // that wake-up (and even on a slightly slow cold handshake from the app's
+  // file:// page). So: quick try first; if it fails, show "waking…" and keep
+  // trying patiently before giving up. On localhost the first try succeeds
+  // instantly, so this costs nothing there.
+  const patient=!(opts&&opts.quick);
   const pill=document.getElementById('serverPill'),txt=document.getElementById('serverText');
-  if(pill){pill.className='serverpill '+(SERVER_UP?'up':'down');txt.textContent=SERVER_UP?'data server connected':'server offline';}
+  const setPill=(cls,msg)=>{if(pill){pill.className='serverpill '+cls;txt.textContent=msg;}};
+  const tryOnce=async(ms)=>{try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(ms)});return r.ok;}catch(e){return false;}};
+
+  SERVER_UP=await tryOnce(6000);
+  if(!SERVER_UP && patient){
+    setPill('waking','waking data server… (up to 60s)');
+    for(let i=0;i<3 && !SERVER_UP;i++){ SERVER_UP=await tryOnce(30000); }
+  }
+  setPill(SERVER_UP?'up':'down', SERVER_UP?'data server connected':'server offline');
   return SERVER_UP;
 }
 
