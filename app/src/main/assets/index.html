@@ -208,7 +208,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 <body>
 
 <div class="masthead">
-  <div class="wordmark">Portfolio<span>·</span>Compass <span style="font-family:monospace;font-size:11px;color:#b23a3a;font-weight:700" title="build tag — must change when you install a new APK">build-14</span></div>
+  <div class="wordmark">Portfolio<span>·</span>Compass <span style="font-family:monospace;font-size:11px;color:#b23a3a;font-weight:700" title="build tag — must change when you install a new APK">build-15</span></div>
   <div class="tools">
     <button class="btn primary" id="btnAdd">+ Add holding</button>
     <button class="btn primary" id="btnAddTxn">+ Add transaction</button>
@@ -1109,7 +1109,21 @@ document.getElementById('btnSeed').onclick=async()=>{
    Needs the local data server (compass_server.py) for live data.
    Degrades gracefully when the server is offline.
    ============================================================ */
-const SERVER='http://127.0.0.1:5057';
+// SERVER resolution (so the Android app can point this at the cloud server):
+//  1) window.COMPASS_SERVER — injected by the app before scripts run.
+//  2) ?server=https://... query param (for quick browser testing).
+//  3) localStorage 'compass_server'.
+//  4) default localhost:5057 for the original desktop + local-server workflow.
+const SERVER=(function(){
+  try{
+    if(typeof window!=='undefined'&&window.COMPASS_SERVER)return String(window.COMPASS_SERVER).replace(/\/+$/,'');
+    var qs=new URLSearchParams(location.search).get('server');
+    if(qs){try{localStorage.setItem('compass_server',qs);}catch(e){}return qs.replace(/\/+$/,'');}
+    var ls=localStorage.getItem('compass_server');
+    if(ls)return ls.replace(/\/+$/,'');
+  }catch(e){}
+  return 'http://127.0.0.1:5057';
+})();
 let SERVER_UP=false, AN_CLASS=null, BENCH_CACHE={}, CAT_CACHE=null;
 let TARGETS=JSON.parse(localStorage.getItem('compass_targets')||'null')||Object.fromEntries(CLASS_ORDER.map(c=>[c,10]));
 
