@@ -45,18 +45,22 @@ jobs:
               echo "Build failed after $attempt attempts."
               exit $status
             fi
-            echo "Attempt $attempt failed (likely a transient download/429). Retrying in 30s..."
+            echo "Attempt $attempt failed (likely transient). Retrying in 30s..."
             attempt=$((attempt+1))
             sleep 30
           done
 
-      - name: Collect APK
+      - name: Collect APK (stamp the filename with the commit so you SEE the change)
+        id: collect
         run: |
           mkdir -p out
           APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
           echo "Found APK: $APK"
           if [ -z "$APK" ]; then echo "No APK produced"; exit 1; fi
+          SHORT=$(echo "${GITHUB_SHA}" | cut -c1-7)
           cp "$APK" out/PortfolioCompass.apk
+          cp "$APK" "out/PortfolioCompass-${SHORT}.apk"
+          echo "short=${SHORT}" >> "$GITHUB_OUTPUT"
           ls -la out/
 
       - name: Upload APK artifact
@@ -66,11 +70,19 @@ jobs:
           path: out/PortfolioCompass.apk
           if-no-files-found: error
 
-      - name: Publish to a Release (easy phone download)
+      - name: Remove previous 'latest' release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || echo "no previous release to delete"
+
+      - name: Publish fresh 'latest' release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Latest build
-          files: out/PortfolioCompass.apk
-          fail_on_unmatched_files: true
+          name: "Latest build (${{ steps.collect.outputs.short }})"
+          files: |
+            out/PortfolioCompass.apk
+            out/PortfolioCompass-${{ steps.collect.outputs.short }}.apk
+          clobber: true
           make_latest: true
