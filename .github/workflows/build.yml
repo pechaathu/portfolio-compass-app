@@ -29,13 +29,26 @@ jobs:
       - name: Generate Gradle wrapper (if missing)
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            echo "No wrapper jar found - generating one with Gradle 8.9"
+            echo "No wrapper jar found - generating one pinned to Gradle 8.9"
             gradle wrapper --gradle-version 8.9 --distribution-type bin
           fi
           chmod +x ./gradlew
 
-      - name: Build APK
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Build APK (with retry for transient Maven 429s)
+        run: |
+          set -e
+          attempt=1
+          max=4
+          until ./gradlew assembleRelease --no-daemon --stacktrace; do
+            status=$?
+            if [ $attempt -ge $max ]; then
+              echo "Build failed after $attempt attempts."
+              exit $status
+            fi
+            echo "Attempt $attempt failed (likely a transient download/429). Retrying in 30s..."
+            attempt=$((attempt+1))
+            sleep 30
+          done
 
       - name: Collect APK
         run: |
