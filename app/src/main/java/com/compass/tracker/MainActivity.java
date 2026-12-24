@@ -169,9 +169,17 @@ public class MainActivity extends AppCompatActivity {
             web.restoreState(savedInstanceState);
         } else {
             // Load the dashboard from the in-app https origin (not file://), so its
-            // fetch() calls to the cloud server are allowed. The server URL is
-            // injected by the WebViewClient's onPageStarted above.
-            web.loadUrl(APP_ORIGIN);
+            // fetch() calls to the cloud server are allowed. Pass the server URL as
+            // a query param so the page reads it SYNCHRONOUSLY as its scripts run —
+            // no injection-timing race. (onPageStarted also injects it as a backup.)
+            String server = Config.SERVER_URL == null ? "" : Config.SERVER_URL.trim();
+            String url = APP_ORIGIN;
+            if (!server.isEmpty()) {
+                try {
+                    url = APP_ORIGIN + "?server=" + java.net.URLEncoder.encode(server, "UTF-8");
+                } catch (Exception e) { /* fall back to plain origin */ }
+            }
+            web.loadUrl(url);
         }
     }
 
