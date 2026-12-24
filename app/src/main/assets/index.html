@@ -208,7 +208,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 <body>
 
 <div class="masthead">
-  <div class="wordmark">Portfolio<span>·</span>Compass</div>
+  <div class="wordmark">Portfolio<span>·</span>Compass <span style="font-family:monospace;font-size:11px;color:#b23a3a;font-weight:700" title="build tag — must change when you install a new APK">build-14</span></div>
   <div class="tools">
     <button class="btn primary" id="btnAdd">+ Add holding</button>
     <button class="btn primary" id="btnAddTxn">+ Add transaction</button>
@@ -1123,14 +1123,21 @@ async function pingServer(opts){
   const patient=!(opts&&opts.quick);
   const pill=document.getElementById('serverPill'),txt=document.getElementById('serverText');
   const setPill=(cls,msg)=>{if(pill){pill.className='serverpill '+cls;txt.textContent=msg;}};
-  const tryOnce=async(ms)=>{try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(ms)});return r.ok;}catch(e){return false;}};
+  let lastErr='';
+  const tryOnce=async(ms)=>{
+    try{const r=await fetch(SERVER+'/health',{signal:AbortSignal.timeout(ms)});
+      if(!r.ok){lastErr='HTTP '+r.status;return false;} return true;}
+    catch(e){lastErr=(e&&e.name==='TimeoutError')?'timeout':((e&&e.message)||'network error');return false;}
+  };
 
   SERVER_UP=await tryOnce(6000);
   if(!SERVER_UP && patient){
     setPill('waking','waking data server… (up to 60s)');
     for(let i=0;i<3 && !SERVER_UP;i++){ SERVER_UP=await tryOnce(30000); }
   }
-  setPill(SERVER_UP?'up':'down', SERVER_UP?'data server connected':'server offline');
+  // Surface the REAL reason when offline, so it's diagnosable instead of a guess.
+  setPill(SERVER_UP?'up':'down', SERVER_UP?'data server connected':('server offline · '+lastErr));
+  window.__lastPingErr=lastErr; window.__serverUrl=SERVER;
   return SERVER_UP;
 }
 
