@@ -3,9 +3,14 @@ package com.compass.tracker;
 import android.annotation.SuppressLint;
 import android.app.DownloadManager;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
+import android.content.ContentValues;
+import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -16,23 +21,26 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.JavascriptInterface;
-import android.content.Intent;
-import android.os.Build;
-import android.util.Base64;
-import android.content.ContentValues;
-import android.provider.MediaStore;
 import android.widget.Toast;
-
-import java.io.OutputStream;
-import java.io.FileOutputStream;
-import java.io.File;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.webkit.WebViewAssetLoader;
+
+import java.io.OutputStream;
+import java.io.FileOutputStream;
+import java.io.File;
 
 public class MainActivity extends AppCompatActivity {
+
+    // Serve the bundled page from a real https origin INSIDE the app. A file://
+    // page is blocked by the WebView from calling an https:// server (that was
+    // the "server offline" bug). With the asset loader the page runs on
+    // https://appassets.androidplatform.net/ and can freely reach the cloud API.
+    private static final String APP_ORIGIN =
+            "https://appassets.androidplatform.net/assets/index.html";
 
     private WebView web;
     private SwipeRefreshLayout refresh;
@@ -44,6 +52,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+
         refresh = new SwipeRefreshLayout(this);
         web = new WebView(this);
         refresh.addView(web);
@@ -51,23 +63,20 @@ public class MainActivity extends AppCompatActivity {
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);           // localStorage (targets, chit names)
-        s.setDatabaseEnabled(true);             // IndexedDB (holdings / txns / chit)
-        s.setAllowFileAccess(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);           // not needed now; asset loader handles it
         s.setAllowContentAccess(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
-        // allow the bundled file:// page to call your https cloud server
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
-        // Bridge so the dashboard's Excel/JSON "Export" (blob downloads, which a
-        // plain WebView drops) actually saves to the phone's Downloads folder.
         web.addJavascriptInterface(new DownloadBridge(), "AndroidDownloader");
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -87,38 +96,43 @@ public class MainActivity extends AppCompatActivity {
         });
 
         web.setWebViewClient(new WebViewClient() {
-            // Inject the cloud server URL BEFORE the page's own scripts run,
-            // so the dashboard's `const SERVER` picks it up.
+            // Route asset-loader requests to the bundled files.
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+            // Inject the cloud server URL BEFORE the page's own scripts run.
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                String server = Config.SERVER_URL == null ? "" : Config.SERVER_URL.trim();
-                if (!server.isEmpty()) {
-                    view.evaluateJavascript(
-                        "window.COMPASS_SERVER=" + jsString(server) + ";", null);
-                }
+                String inject = serverInject();
+                if (!inject.isEmpty()) view.evaluateJavascript(inject, null);
             }
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                refresh.setRefreshing(false);
-                // Override blob/data anchor downloads so Export buttons work:
-                // read the blob as base64 and hand it to the Android bridge.
-                view.evaluateJavascript(DOWNLOAD_SHIM, null);
-            }
-            // Keep navigation inside the WebView; open real external links in browser
+            // Keep our own origin in the WebView; send external links to the browser.
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
+                String host = u.getHost();
+                if (host != null && host.equals("appassets.androidplatform.net")) {
+                    return false; // load inside the WebView
+                }
                 String scheme = u.getScheme();
                 if (scheme != null && (scheme.equals("http") || scheme.equals("https"))) {
-                    // annual-report PDFs / external sources → system browser
                     startActivity(new Intent(Intent.ACTION_VIEW, u));
                     return true;
                 }
                 return false;
             }
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                refresh.setRefreshing(false);
+                // Re-assert the server URL (in case the page cleared it) and install
+                // the blob-download bridge.
+                String inject = serverInject();
+                if (!inject.isEmpty()) view.evaluateJavascript(inject, null);
+                view.evaluateJavascript(DOWNLOAD_SHIM, null);
+            }
         });
 
-        // Let the dashboard's "Export" buttons save files to Downloads
         web.setDownloadListener((url, ua, contentDisposition, mimetype, contentLength) -> {
             try {
                 DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
@@ -154,16 +168,24 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
-            web.loadUrl("file:///android_asset/index.html");
+            // Load the dashboard from the in-app https origin (not file://), so its
+            // fetch() calls to the cloud server are allowed. The server URL is
+            // injected by the WebViewClient's onPageStarted above.
+            web.loadUrl(APP_ORIGIN);
         }
+    }
+
+    // We inject the server URL right before the page's scripts run.
+    private String serverInject() {
+        String server = Config.SERVER_URL == null ? "" : Config.SERVER_URL.trim();
+        if (server.isEmpty()) return "";
+        return "window.COMPASS_SERVER=" + jsString(server) + ";";
     }
 
     private static String jsString(String s) {
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    // JS injected after each load: intercept clicks on <a download> whose href is
-    // a blob: or data: URL, convert the payload to base64, and pass it to Android.
     private static final String DOWNLOAD_SHIM =
         "(function(){" +
         "  if(window.__compassDLShim)return; window.__compassDLShim=true;" +
@@ -186,7 +208,6 @@ public class MainActivity extends AppCompatActivity {
         "  },true);" +
         "})();";
 
-    /** Receives base64 file payloads from the page and writes them to Downloads. */
     public class DownloadBridge {
         @JavascriptInterface
         public void saveBase64(String filename, String base64) {
@@ -210,8 +231,8 @@ public class MainActivity extends AppCompatActivity {
                         getContentResolver().update(item, cv, null, null);
                     }
                 } else {
-                    File dir = android.os.Environment.getExternalStoragePublicDirectory(
-                            android.os.Environment.DIRECTORY_DOWNLOADS);
+                    File dir = Environment.getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS);
                     if (!dir.exists()) dir.mkdirs();
                     File out = new File(dir, safe);
                     try (FileOutputStream fos = new FileOutputStream(out)) {
